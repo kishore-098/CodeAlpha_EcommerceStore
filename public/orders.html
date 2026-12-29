@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Orders — NovaCart</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main class="container">
+    <div class="page-header">
+      <h1>Order History</h1>
+      <p>Track confirmed orders and review itemized receipts.</p>
+    </div>
+
+    <div id="banner-slot"></div>
+    <div id="orders-root"></div>
+  </main>
+
+  <div id="site-footer"></div>
+
+  <script src="/app.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = await NovaCart.init('orders');
+      const root = document.getElementById('orders-root');
+      const placed = new URLSearchParams(window.location.search).get('placed');
+
+      if (placed) {
+        document.getElementById('banner-slot').innerHTML = `
+          <div class="alert alert-success">
+            <strong>Order confirmed!</strong> Your order <code>${NovaCart.escapeHtml(placed)}</code> has been processed and stock has been updated.
+          </div>
+        `;
+      }
+
+      if (!user) {
+        root.innerHTML = `
+          <div class="empty-state" style="margin-bottom:60px;">
+            <h3>Sign in to view your orders</h3>
+            <p>Access past receipts, shipping details, and real-time order statuses.</p>
+            <a href="/login.html?next=/orders.html" class="btn btn-primary" style="margin-top:16px;">Sign in</a>
+          </div>
+        `;
+        return;
+      }
+
+      const data = await NovaCart.api('/api/orders');
+      const orders = data.orders || [];
+
+      if (!orders.length) {
+        root.innerHTML = `
+          <div class="empty-state" style="margin-bottom:60px;">
+            <h3>No orders yet</h3>
+            <p>When you place an order, it will appear right here.</p>
+            <a href="/index.html" class="btn btn-primary" style="margin-top:16px;">Start Shopping</a>
+          </div>
+        `;
+        return;
+      }
+
+      root.innerHTML = orders.map((order) => `
+        <article class="order-card">
+          <div class="order-head">
+            <div><span>Order Number</span><strong>${NovaCart.escapeHtml(order.orderNumber)}</strong></div>
+            <div><span>Date</span><strong>${new Date(order.createdAt + 'Z').toLocaleDateString()}</strong></div>
+            <div><span>Payment</span><strong>${NovaCart.escapeHtml(order.paymentMethod)}</strong></div>
+            <div><span>Total</span><strong>${NovaCart.formatMoney(order.total)}</strong></div>
+            <div><span class="badge badge-success">${NovaCart.escapeHtml(order.status)}</span></div>
+          </div>
+          <div class="order-body">
+            <p style="font-size:0.86rem;color:var(--text-soft);margin-bottom:10px;">
+              Ship to: <strong>${NovaCart.escapeHtml(order.shippingName)}</strong>, ${NovaCart.escapeHtml(order.shippingAddress)}, ${NovaCart.escapeHtml(order.shippingCity)} ${NovaCart.escapeHtml(order.shippingPostal)}
+            </p>
+            ${order.items.map((item) => `
+              <div class="order-item-row">
+                <div class="order-item-left">
+                  <img src="${NovaCart.escapeHtml(item.imageUrl)}" alt="${NovaCart.escapeHtml(item.productName)}" />
+                  <div>
+                    <div style="font-weight:600;">${NovaCart.escapeHtml(item.productName)}</div>
+                    <div style="font-size:0.82rem;color:var(--text-soft);">Qty ${item.quantity} &times; ${NovaCart.formatMoney(item.unitPrice)}</div>
+                  </div>
+                </div>
+                <strong>${NovaCart.formatMoney(item.lineTotal)}</strong>
+              </div>
+            `).join('')}
+          </div>
+        </article>
+      `).join('');
+    });
+  </script>
+</body>
+</html>
