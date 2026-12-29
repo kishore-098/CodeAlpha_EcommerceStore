@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Product Details — NovaCart</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main class="container">
+    <div id="detail-root"></div>
+    <section id="related-section" style="display:none; margin-bottom:56px;">
+      <h2 style="font-size:1.35rem; margin-bottom:18px;">Related Products</h2>
+      <div class="product-grid" id="related-grid"></div>
+    </section>
+  </main>
+
+  <div id="site-footer"></div>
+
+  <script src="/app.js"></script>
+  <script>
+    let currentProduct = null;
+    let selectedQty = 1;
+
+    async function loadDetail() {
+      const root = document.getElementById('detail-root');
+      const id = new URLSearchParams(window.location.search).get('id');
+      if (!id) {
+        root.innerHTML = `<div class="empty-state" style="margin:40px 0;"><h3>Product not specified</h3><p><a href="/index.html" class="btn btn-primary" style="margin-top:14px;">Back to shop</a></p></div>`;
+        return;
+      }
+
+      try {
+        const data = await NovaCart.api(`/api/products/${encodeURIComponent(id)}`);
+        const p = data.product;
+        currentProduct = p;
+        document.title = `${p.name} — NovaCart`;
+
+        const stockClass = p.stock <= 0 ? 'out' : (p.stock <= 6 ? 'low' : '');
+        const stockText = p.stock <= 0 ? 'Out of stock' : (p.stock <= 6 ? `Only ${p.stock} left in stock` : `In stock (${p.stock} available)`);
+
+        root.innerHTML = `
+          <nav class="breadcrumb">
+            <a href="/index.html">Shop</a>
+            <span>/</span>
+            <span>${NovaCart.escapeHtml(p.category)}</span>
+            <span>/</span>
+            <span style="color:var(--text);font-weight:600;">${NovaCart.escapeHtml(p.name)}</span>
+          </nav>
+
+          <div class="detail-grid">
+            <div class="detail-image">
+              <img src="${NovaCart.escapeHtml(p.imageUrl)}" alt="${NovaCart.escapeHtml(p.name)}" />
+            </div>
+            <div class="detail-info">
+              <span class="badge badge-soft">${NovaCart.escapeHtml(p.category)}</span>
+              <h1>${NovaCart.escapeHtml(p.name)}</h1>
+              <div style="color:#f59e0b;font-weight:700;font-size:0.95rem;">
+                &#9733; ${p.rating.toFixed(1)} <span style="color:var(--text-soft);font-weight:500;">(${p.reviewCount} verified reviews)</span>
+              </div>
+              <div class="detail-price-row">
+                <span class="detail-price">${NovaCart.formatMoney(p.price)}</span>
+                ${p.originalPrice ? `<span class="price-old" style="font-size:1.1rem;">${NovaCart.formatMoney(p.originalPrice)}</span>` : ''}
+              </div>
+              <div class="stock-pill ${stockClass}">${stockText}</div>
+              <p style="color:var(--text-muted);line-height:1.65;">${NovaCart.escapeHtml(p.description)}</p>
+              <ul class="spec-list">
+                ${(p.specs || []).map((s) => `<li>${NovaCart.escapeHtml(s)}</li>`).join('')}
+              </ul>
+              <div class="buy-row">
+                <div class="qty-control">
+                  <button type="button" id="qty-minus" aria-label="Decrease quantity">&minus;</button>
+                  <span id="qty-val">1</span>
+                  <button type="button" id="qty-plus" aria-label="Increase quantity">+</button>
+                </div>
+                <button type="button" class="btn btn-primary btn-lg" id="add-detail-btn" style="flex:1;" ${p.stock <= 0 ? 'disabled' : ''}>
+                  ${p.stock <= 0 ? 'Out of stock' : 'Add to Cart'}
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+
+        document.getElementById('qty-minus').addEventListener('click', () => {
+          selectedQty = Math.max(1, selectedQty - 1);
+          document.getElementById('qty-val').textContent = String(selectedQty);
+        });
+        document.getElementById('qty-plus').addEventListener('click', () => {
+          selectedQty = Math.min(Math.max(1, p.stock), selectedQty + 1);
+          document.getElementById('qty-val').textContent = String(selectedQty);
+        });
+        document.getElementById('add-detail-btn').addEventListener('click', async () => {
+          try {
+            await NovaCart.addToCart(currentProduct, selectedQty);
+          } catch (err) {
+            NovaCart.showToast(err.message, true);
+          }
+        });
+
+        const related = data.related || [];
+        if (related.length) {
+          document.getElementById('related-section').style.display = 'block';
+          document.getElementById('related-grid').innerHTML = related.map((r) => `
+            <article class="product-card">
+              <a href="/product.html?id=${r.id}" class="product-thumb">
+                <img src="${NovaCart.escapeHtml(r.imageUrl)}" alt="${NovaCart.escapeHtml(r.name)}" />
+              </a>
+              <div class="product-body">
+                <div class="product-meta">
+                  <span>${NovaCart.escapeHtml(r.category)}</span>
+                  <span class="rating">&#9733; ${r.rating.toFixed(1)}</span>
+                </div>
+                <a href="/product.html?id=${r.id}" class="product-title">${NovaCart.escapeHtml(r.name)}</a>
+                <div class="product-footer">
+                  <span class="price">${NovaCart.formatMoney(r.price)}</span>
+                  <a href="/product.html?id=${r.id}" class="btn btn-outline btn-sm">View</a>
+                </div>
+              </div>
+            </article>
+          `).join('');
+        }
+      } catch (err) {
+        root.innerHTML = `<div class="empty-state" style="margin:40px 0;"><h3>${NovaCart.escapeHtml(err.message)}</h3><p><a href="/index.html" class="btn btn-primary" style="margin-top:14px;">Return to shop</a></p></div>`;
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      await NovaCart.init('shop');
+      await loadDetail();
+    });
+  </script>
+</body>
+</html>
