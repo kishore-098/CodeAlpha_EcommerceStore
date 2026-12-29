@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NovaCart — Modern Tech &amp; Desk Store</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main class="container">
+    <section class="hero">
+      <div>
+        <span class="hero-eyebrow">Free shipping over $100 &bull; 30-day returns</span>
+        <h1>Everyday tech designed for focus &amp; craft.</h1>
+        <p>Explore audio gear, tactile keyboards, ergonomic accessories, and desk essentials backed by real-time inventory and instant order processing.</p>
+        <div class="hero-cta-row">
+          <a href="#catalog" class="btn btn-outline btn-lg" style="background:#fff;color:#0f172a;border:none;">Browse Products</a>
+          <a href="/orders.html" class="btn btn-ghost btn-lg" style="color:#fff;border:1px solid rgba(255,255,255,0.35);">Track Orders</a>
+        </div>
+      </div>
+      <div class="hero-promo">
+        <div class="hero-promo-label">Limited Welcome Offer</div>
+        <div class="hero-promo-code">ALPHA10</div>
+        <div class="hero-promo-meta">Apply this code at checkout for <strong>10% off</strong> your entire order.</div>
+      </div>
+    </section>
+
+    <section id="catalog">
+      <div class="toolbar">
+        <div class="category-pills" id="category-pills"></div>
+        <div class="toolbar-controls">
+          <input type="search" id="search-input" class="input search-input" placeholder="Search products..." aria-label="Search products" />
+          <select id="sort-select" class="select sort-select" aria-label="Sort products">
+            <option value="featured">Sort: Featured</option>
+            <option value="price_asc">Price: Low to High</option>
+            <option value="price_desc">Price: High to Low</option>
+            <option value="rating">Highest Rated</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="product-grid" id="product-grid"></div>
+    </section>
+  </main>
+
+  <div id="site-footer"></div>
+
+  <script src="/app.js"></script>
+  <script>
+    let activeCategory = 'All';
+    let searchTerm = '';
+    let sortBy = 'featured';
+    let productsCache = [];
+    let debounceTimer = null;
+
+    async function loadProducts() {
+      const params = new URLSearchParams();
+      if (activeCategory !== 'All') params.set('category', activeCategory);
+      if (searchTerm.trim()) params.set('q', searchTerm.trim());
+      params.set('sort', sortBy);
+
+      const data = await NovaCart.api(`/api/products?${params.toString()}`);
+      productsCache = data.products || [];
+      renderCategories(data.categories || ['All']);
+      renderProducts(productsCache);
+    }
+
+    function renderCategories(categories) {
+      const wrap = document.getElementById('category-pills');
+      wrap.innerHTML = categories.map((cat) => `
+        <button type="button" class="pill ${cat === activeCategory ? 'active' : ''}" data-category="${NovaCart.escapeHtml(cat)}">
+          ${NovaCart.escapeHtml(cat)}
+        </button>
+      `).join('');
+      wrap.querySelectorAll('.pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeCategory = btn.dataset.category;
+          loadProducts();
+        });
+      });
+    }
+
+    function renderProducts(products) {
+      const grid = document.getElementById('product-grid');
+      if (!products.length) {
+        grid.innerHTML = `
+          <div class="empty-state" style="grid-column:1 / -1;">
+            <h3>No products match your search</h3>
+            <p>Try clearing your filter or searching with another keyword.</p>
+          </div>
+        `;
+        return;
+      }
+
+      grid.innerHTML = products.map((p) => `
+        <article class="product-card">
+          <a href="/product.html?id=${p.id}" class="product-thumb">
+            <img src="${NovaCart.escapeHtml(p.imageUrl)}" alt="${NovaCart.escapeHtml(p.name)}" />
+            ${p.badge ? `<span class="badge">${NovaCart.escapeHtml(p.badge)}</span>` : ''}
+          </a>
+          <div class="product-body">
+            <div class="product-meta">
+              <span>${NovaCart.escapeHtml(p.category)}</span>
+              <span class="rating">&#9733; ${p.rating.toFixed(1)} (${p.reviewCount})</span>
+            </div>
+            <a href="/product.html?id=${p.id}" class="product-title">${NovaCart.escapeHtml(p.name)}</a>
+            <p class="product-desc">${NovaCart.escapeHtml(p.shortDesc)}</p>
+            <div class="product-footer">
+              <div class="price-block">
+                <span class="price">${NovaCart.formatMoney(p.price)}</span>
+                ${p.originalPrice ? `<span class="price-old">${NovaCart.formatMoney(p.originalPrice)}</span>` : ''}
+              </div>
+              <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                data-add-id="${p.id}"
+                ${p.stock <= 0 ? 'disabled' : ''}
+              >
+                ${p.stock <= 0 ? 'Sold out' : 'Add to cart'}
+              </button>
+            </div>
+          </div>
+        </article>
+      `).join('');
+
+      grid.querySelectorAll('[data-add-id]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const id = Number(btn.dataset.addId);
+          const product = productsCache.find((x) => x.id === id);
+          if (!product) return;
+          btn.disabled = true;
+          try {
+            await NovaCart.addToCart(product, 1);
+          } catch (err) {
+            NovaCart.showToast(err.message, true);
+          } finally {
+            btn.disabled = product.stock <= 0;
+          }
+        });
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      await NovaCart.init('shop');
+      await loadProducts();
+
+      document.getElementById('search-input').addEventListener('input', (e) => {
+        searchTerm = e.target.value;
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(loadProducts, 200);
+      });
+
+      document.getElementById('sort-select').addEventListener('change', (e) => {
+        sortBy = e.target.value;
+        loadProducts();
+      });
+    });
+  </script>
+</body>
+</html>
