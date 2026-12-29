@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shopping Cart &amp; Checkout — NovaCart</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="site-header"></div>
+
+  <main class="container">
+    <div class="page-header">
+      <h1>Shopping Cart</h1>
+      <p>Review your items, apply a promo code, and complete your order.</p>
+    </div>
+
+    <div id="cart-root"></div>
+  </main>
+
+  <div id="site-footer"></div>
+
+  <script src="/app.js"></script>
+  <script>
+    let appliedPromo = '';
+    let cartState = { items: [], totals: { subtotal: 0, discount: 0, shipping: 0, tax: 0, total: 0 } };
+
+    function computeLocalTotals(items, promo) {
+      const subtotal = Math.round(items.reduce((s, i) => s + i.price * i.quantity, 0) * 100) / 100;
+      const discount = promo.toUpperCase() === 'ALPHA10' && subtotal > 0 ? Math.round(subtotal * 10) / 100 : 0;
+      const taxable = Math.max(0, subtotal - discount);
+      const shipping = subtotal === 0 || taxable >= 100 ? 0 : 9.99;
+      const tax = Math.round(taxable * 0.08 * 100) / 100;
+      const total = Math.round((taxable + shipping + tax) * 100) / 100;
+      return { subtotal, discount, shipping, tax, total, promoCode: discount > 0 ? 'ALPHA10' : null };
+    }
+
+    async function loadCart() {
+      const user = NovaCart.getUser();
+      if (user) {
+        const query = appliedPromo ? `?promo=${encodeURIComponent(appliedPromo)}` : '';
+        cartState = await NovaCart.api(`/api/cart${query}`);
+      } else {
+        const items = NovaCart.getGuestCart();
+        cartState = { items, totals: computeLocalTotals(items, appliedPromo) };
+      }
+      renderCart();
+      await NovaCart.updateCartBadge();
+    }
+
+    async function updateQty(productId, nextQty) {
+      const user = NovaCart.getUser();
+      if (user) {
+        if (nextQty <= 0) {
+          await NovaCart.api(`/api/cart/items/${productId}`, { method: 'DELETE' });
+        } else {
+          await NovaCart.api(`/api/cart/items/${productId}`, {
+            method: 'PATCH',
+            body: { quantity: nextQty, promo: appliedPromo }
+          });
+        }
+      } else {
+        let items = NovaCart.getGuestCart();
+        if (nextQty <= 0) {
+          items = items.filter((i) => i.productId !== productId);
+        } else {
+          const item = items.find((i) => i.productId === productId);
+          if (item) item.quantity = Math.min(item.stock || 99, nextQty);
+        }
+        NovaCart.saveGuestCart(items);
+      }
+      await loadCart();
+    }
+
+    function renderCart() {
+      const root = document.getElementById('cart-root');
+      const items = cartState.items || [];
+      const totals = cartState.totals || { subtotal: 0, discount: 0, shipping: 0, tax: 0, total: 0 };
+      const user = NovaCart.getUser();
+
+      if (!items.length) {
+        root.innerHTML = `
+          <div class="empty-state" style="margin-bottom:60px;">
+            <h3>Your cart is empty</h3>
+            <p>Browse our latest audio, wearables, and workspace essentials.</p>
+            <a href="/index.html" class="btn btn-primary" style="margin-top:16px;">Continue Shopping</a>
+          </div>
+        `;
+        return;
+      }
+
+      root.innerHTML = `
+        <div class="cart-layout">
+          <div class="card">
+            ${items.map((item) => `
+              <div class="cart-item">
+                <a href="/product.html?id=${item.productId}" class="cart-thumb">
+                  <img src="${NovaCart.escapeHtml(item.imageUrl)}" alt="${NovaCart.escapeHtml(item.name)}" />
+                </a>
+                <div>
+                  <a href="/product.html?id=${item.productId}" style="font-weight:700;display:block;">${NovaCart.escapeHtml(item.name)}</a>
+                  <div style="font-size:0.84rem;color:var(--text-soft);margin:2px 0 8px;">${NovaCart.formatMoney(item.price)} each</div>
+                  <div style="display:flex;align-items:center;gap:12px;">
+                    <div class="qty-control">
+                      <button type="button" data-dec="${item.productId}" data-qty="${item.quantity}">&minus;</button>
+                      <span>${item.quantity}</span>
+                      <button type="button" data-inc="${item.productId}" data-qty="${item.quantity}">+</button>
+                    </div>
+                    <button type="button" class="btn btn-danger-ghost" data-remove="${item.productId}">Remove</button>
+                  </div>
+                </div>
+                <div style="font-weight:800;font-size:1.05rem;">
+                  ${NovaCart.formatMoney(item.price * item.quantity)}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="card">
+            <h2 style="font-size:1.2rem;margin-bottom:12px;">Order Summary</h2>
+            <div class="promo-row">
+              <input type="text" id="promo-input" class="input" placeholder="Promo code (try ALPHA10)" value="${NovaCart.escapeHtml(appliedPromo)}" />
+              <button type="button" class="btn btn-outline" id="apply-promo-btn">Apply</button>
+            </div>
+            <div class="summary-row"><span>Subtotal</span><span>${NovaCart.formatMoney(totals.subtotal)}</span></div>
+            ${totals.discount > 0 ? `<div class="summary-row" style="color:var(--success);"><span>Discount (${NovaCart.escapeHtml(totals.promoCode)})</span><span>&minus;${NovaCart.formatMoney(totals.discount)}</span></div>` : ''}
+            <div class="summary-row"><span>Shipping</span><span>${totals.shipping === 0 ? 'FREE' : NovaCart.formatMoney(totals.shipping)}</span></div>
+            <div class="summary-row"><span>Estimated Tax (8%)</span><span>${NovaCart.formatMoney(totals.tax)}</span></div>
+            <div class="summary-row total"><span>Total</span><span>${NovaCart.formatMoney(totals.total)}</span></div>
+
+            <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;" />
+
+            ${user ? `
+              <h3 style="font-size:1.02rem;margin-bottom:12px;">Shipping &amp; Payment</h3>
+              <div id="checkout-error"></div>
+              <form id="checkout-form">
+                <div class="form-grid">
+                  <div class="form-group span-2">
+                    <label for="shipping-name">Full Name</label>
+                    <input id="shipping-name" class="input" required value="${NovaCart.escapeHtml(user.name)}" />
+                  </div>
+                  <div class="form-group span-2">
+                    <label for="shipping-email">Email</label>
+                    <input id="shipping-email" type="email" class="input" required value="${NovaCart.escapeHtml(user.email)}" />
+                  </div>
+                  <div class="form-group span-2">
+                    <label for="shipping-address">Street Address</label>
+                    <input id="shipping-address" class="input" required placeholder="123 Market Street, Apt 4B" />
+                  </div>
+                  <div class="form-group">
+                    <label for="shipping-city">City</label>
+                    <input id="shipping-city" class="input" required placeholder="Bengaluru" />
+                  </div>
+                  <div class="form-group">
+                    <label for="shipping-postal">Postal Code</label>
+                    <input id="shipping-postal" class="input" required placeholder="560001" />
+                  </div>
+                  <div class="form-group span-2">
+                    <label for="payment-method">Payment Method (Demo)</label>
+                    <select id="payment-method" class="select">
+                      <option value="Credit / Debit Card">Credit / Debit Card</option>
+                      <option value="UPI / Instant Pay">UPI / Instant Pay</option>
+                      <option value="Cash on Delivery">Cash on Delivery</option>
+                    </select>
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-lg" style="width:100%;" id="place-order-btn">
+                  Place Order &mdash; ${NovaCart.formatMoney(totals.total)}
+                </button>
+              </form>
+            ` : `
+              <div class="alert alert-success" style="background:var(--primary-soft);color:#1e40af;border-color:#bfdbfe;">
+                Please sign in to complete checkout. Your cart items will automatically sync to your account.
+              </div>
+              <a href="/login.html?next=/cart.html" class="btn btn-primary btn-lg" style="width:100%;">Sign in to Checkout</a>
+            `}
+          </div>
+        </div>
+      `;
+
+      root.querySelectorAll('[data-dec]').forEach((btn) => {
+        btn.addEventListener('click', () => updateQty(Number(btn.dataset.dec), Number(btn.dataset.qty) - 1));
+      });
+      root.querySelectorAll('[data-inc]').forEach((btn) => {
+        btn.addEventListener('click', () => updateQty(Number(btn.dataset.inc), Number(btn.dataset.qty) + 1));
+      });
+      root.querySelectorAll('[data-remove]').forEach((btn) => {
+        btn.addEventListener('click', () => updateQty(Number(btn.dataset.remove), 0));
+      });
+
+      document.getElementById('apply-promo-btn').addEventListener('click', async () => {
+        appliedPromo = document.getElementById('promo-input').value.trim().toUpperCase();
+        await loadCart();
+        if (appliedPromo === 'ALPHA10') {
+          NovaCart.showToast('Promo code ALPHA10 applied (10% off)!');
+        } else if (appliedPromo) {
+          NovaCart.showToast('Promo code not recognized. Try ALPHA10.', true);
+        }
+      });
+
+      const form = document.getElementById('checkout-form');
+      if (form) {
+        form.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById('place-order-btn');
+          const errBox = document.getElementById('checkout-error');
+          errBox.innerHTML = '';
+          btn.disabled = true;
+          btn.textContent = 'Processing order...';
+          try {
+            const res = await NovaCart.api('/api/orders', {
+              method: 'POST',
+              body: {
+                shippingName: document.getElementById('shipping-name').value,
+                shippingEmail: document.getElementById('shipping-email').value,
+                shippingAddress: document.getElementById('shipping-address').value,
+                shippingCity: document.getElementById('shipping-city').value,
+                shippingPostal: document.getElementById('shipping-postal').value,
+                paymentMethod: document.getElementById('payment-method').value,
+                promoCode: appliedPromo
+              }
+            });
+            NovaCart.showToast(`Order ${res.order.orderNumber} confirmed!`);
+            window.location.href = `/orders.html?placed=${encodeURIComponent(res.order.orderNumber)}`;
+          } catch (err) {
+            errBox.innerHTML = `<div class="alert alert-error">${NovaCart.escapeHtml(err.message)}</div>`;
+            btn.disabled = false;
+            btn.textContent = `Place Order — ${NovaCart.formatMoney(totals.total)}`;
+          }
+        });
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      await NovaCart.init('cart');
+      await loadCart();
+    });
+  </script>
+</body>
+</html>
